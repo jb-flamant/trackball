@@ -2,7 +2,49 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Board overlay: RP2040-Zero trackball
+ *
+ * The PMW3610 uses the spi0_default pins defined by the board:
+ *     SCK  = GP6
+ *     MOSI = GP3
+ *     MISO = GP4
+ *
+ * The sensor has a single bidirectional data pin (SDIO), and the RP2040 SPI
+ * controller always drives MOSI. Connect:
+ *     - GP4 (MISO) directly to SDIO;
+ *     - GP3 (MOSI) to SDIO through a series resistor of about 1 kOhm, so that the
+ *       sensor can override MOSI during reads.
+ * A direct connection from GP3 to SDIO causes bus contention: the product ID
+ * reads as 0x00 or 0xFF and the self-test fails.
+ *
+ * Control lines:
+ *     nCS    = GP5   chip select, active low
+ *     MOTION = GP7   motion interrupt, active low, pull-up
+ *     nRESET = GP2   sensor reset, active low, sequenced by the driver
  */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+&spi0 {
+	status = "okay";
+	cs-gpios = <&gpio0 5 GPIO_ACTIVE_LOW>;
+
+	pmw3610: pmw3610@0 {
+		compatible = "pixart,pmw3610";
+		reg = <0>;
+		spi-max-frequency = <2000000>;   /* sensor maximum: 2 MHz */
+		motion-gpios = <&gpio0 7 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		reset-gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+		res-cpi = <800>;                 /* 200 to 3200, steps of 200 */
+		zephyr,axis-x = <INPUT_REL_X>;
+		zephyr,axis-y = <INPUT_REL_Y>;
+
+		/* To reverse an axis, add:
+		 * invert-x;
+		 * invert-y;
+		 */
+	};
+};
 
 /* USB HID mouse */
 / {

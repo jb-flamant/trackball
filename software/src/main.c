@@ -1,15 +1,18 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
  *
- * USB HID mouse for the RP2040-Zero, based on the Zephyr device_next USB stack.
+ * USB HID mouse for the RP2040-Zero and the PMW3610 optical sensor.
  *
- * main() sends the queued mouse reports to the USB host.
+ * The PMW3610 driver publishes ball movement as input events (INPUT_REL_X and
+ * INPUT_REL_Y). input_cb() converts them to HID reports, and main() sends the
+ * reports to the USB host.
  */
 
 #include "usb.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
+#include <zephyr/input/input.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/usbd.h>
 #include <zephyr/usb/class/hid.h>
@@ -30,7 +33,7 @@ enum mouse_report_idx {
 	MOUSE_REPORT_COUNT = 4,
 };
 
-/* Reports ready to send, consumed by main(). */
+/* Reports ready to send, filled by input_cb() and consumed by main(). */
 K_MSGQ_DEFINE(mouse_msgq, MOUSE_REPORT_COUNT, 8, 1);
 
 static const struct device *hid_dev;
@@ -41,6 +44,50 @@ static bool mouse_ready;
  * its first 3 bytes already match the boot format. */
 static volatile uint8_t hid_protocol = HID_PROTOCOL_REPORT;
 #define MOUSE_BOOT_REPORT_COUNT 3
+
+/* Limit a delta to the signed 8-bit range of the HID report. */
+static inline uint8_t clamp_delta(int32_t v)
+{
+	if (v > 127) {
+		v = 127;
+	} else if (v < -127) {
+		v = -127;
+	}
+	return (uint8_t)(int8_t)v;
+}
+
+/* Convert sensor events to a mouse report. The report is queued on the last
+ * event of a batch (sync flag). */
+static void input_cb(struct input_event *evt, void *user_data)
+{
+	static uint8_t report[MOUSE_REPORT_COUNT];
+
+	ARG_UNUSED(user_data);
+
+	switch (evt->code) {
+	case INPUT_REL_X:
+		report[MOUSE_X_REPORT_IDX] = clamp_delta(evt->value);
+		break;
+	case INPUT_REL_Y:
+		report[MOUSE_Y_REPORT_IDX] = clamp_delta(evt->value);
+		break;
+	default:
+		return;
+	}
+
+	if (!evt->sync) {
+		return;   /* incomplete batch: wait for the last event */
+	}
+
+	if (k_msgq_put(&mouse_msgq, report, K_NO_WAIT) != 0) {
+		LOG_WRN("Report queue full, event lost");
+	}
+
+	report[MOUSE_X_REPORT_IDX] = 0U;
+	report[MOUSE_Y_REPORT_IDX] = 0U;
+	report[MOUSE_WHEEL_REPORT_IDX] = 0U;
+}
+INPUT_CALLBACK_DEFINE(NULL, input_cb, NULL);
 
 static void mouse_iface_ready(const struct device *dev, const bool ready)
 {
@@ -74,8 +121,13 @@ static struct hid_device_ops mouse_ops = {
 
 int main(void)
 {
+	const struct device *const sensor = DEVICE_DT_GET(DT_NODELABEL(pmw3610));
 	struct usbd_context *usbd;
 	int ret;
+
+	/* USB must start even if the sensor does not. When the PMW3610 is missing or
+	 * miswired, its driver fails to initialise and the device is not ready. The
+	 * console must stay available to diagnose that fault. */
 
 	hid_dev = DEVICE_DT_GET_ONE(zephyr_hid_device);
 	if (device_is_ready(hid_dev)) {
@@ -101,6 +153,13 @@ int main(void)
 	}
 
 	LOG_INF("USB enabled: HID mouse and CDC ACM console");
+
+	if (device_is_ready(sensor)) {
+		LOG_INF("PMW3610 sensor ready");
+	} else {
+		LOG_WRN("PMW3610 sensor not ready: the pointer will not move "
+			"(check the SPI wiring and the MOSI series resistor)");
+	}
 
 	while (true) {
 		UDC_STATIC_BUF_DEFINE(report, MOUSE_REPORT_COUNT);
