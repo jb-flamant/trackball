@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# West manifest. This repository is the manifest repository: `west update` downloads
+# Zephyr and its modules next to it.
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.4.0
+      import: true
+
+  self:
+    # Must match the directory given to `west init -l`.
+    path: software

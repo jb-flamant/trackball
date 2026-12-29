@@ -1,0 +1,126 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * USB HID mouse for the RP2040-Zero, based on the Zephyr device_next USB stack.
+ *
+ * main() sends the queued mouse reports to the USB host.
+ */
+
+#include "usb.h"
+
+#include <zephyr/kernel.h>
+#include <zephyr/device.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/usb/usbd.h>
+#include <zephyr/usb/class/hid.h>
+#include <zephyr/usb/class/usbd_hid.h>
+#include <zephyr/logging/log.h>
+
+LOG_MODULE_REGISTER(main, LOG_LEVEL_INF);
+
+/* The macro argument is the number of declared buttons. It must be 3, otherwise
+ * the host ignores the middle button (bit 2). */
+static const uint8_t hid_report_desc[] = HID_MOUSE_REPORT_DESC(3);
+
+enum mouse_report_idx {
+	MOUSE_BTN_REPORT_IDX = 0,
+	MOUSE_X_REPORT_IDX = 1,
+	MOUSE_Y_REPORT_IDX = 2,
+	MOUSE_WHEEL_REPORT_IDX = 3,
+	MOUSE_REPORT_COUNT = 4,
+};
+
+/* Reports ready to send, consumed by main(). */
+K_MSGQ_DEFINE(mouse_msgq, MOUSE_REPORT_COUNT, 8, 1);
+
+static const struct device *hid_dev;
+static bool mouse_ready;
+
+/* Current HID protocol, selected by the host with SET_PROTOCOL. A boot report
+ * has 3 bytes (buttons, X, Y). A normal report adds the wheel as a 4th byte, so
+ * its first 3 bytes already match the boot format. */
+static volatile uint8_t hid_protocol = HID_PROTOCOL_REPORT;
+#define MOUSE_BOOT_REPORT_COUNT 3
+
+static void mouse_iface_ready(const struct device *dev, const bool ready)
+{
+	LOG_INF("HID interface %s: %s", dev->name, ready ? "ready" : "not ready");
+	mouse_ready = ready;
+}
+
+static int mouse_get_report(const struct device *dev, const uint8_t type,
+			    const uint8_t id, const uint16_t len, uint8_t *const buf)
+{
+	ARG_UNUSED(dev);
+	ARG_UNUSED(type);
+	ARG_UNUSED(id);
+	ARG_UNUSED(len);
+	ARG_UNUSED(buf);
+	return 0;
+}
+
+static void mouse_set_protocol(const struct device *dev, const uint8_t proto)
+{
+	ARG_UNUSED(dev);
+	hid_protocol = proto;
+	LOG_INF("HID protocol: %s", proto == HID_PROTOCOL_BOOT ? "boot" : "report");
+}
+
+static struct hid_device_ops mouse_ops = {
+	.iface_ready = mouse_iface_ready,
+	.get_report = mouse_get_report,
+	.set_protocol = mouse_set_protocol,
+};
+
+int main(void)
+{
+	struct usbd_context *usbd;
+	int ret;
+
+	hid_dev = DEVICE_DT_GET_ONE(zephyr_hid_device);
+	if (device_is_ready(hid_dev)) {
+		ret = hid_device_register(hid_dev, hid_report_desc,
+					  sizeof(hid_report_desc), &mouse_ops);
+		if (ret != 0) {
+			LOG_ERR("Failed to register the HID device (%d)", ret);
+		}
+	} else {
+		LOG_ERR("HID device not ready");
+	}
+
+	usbd = app_usbd_init();
+	if (usbd == NULL) {
+		LOG_ERR("Failed to initialise USB");
+		return -ENODEV;
+	}
+
+	ret = usbd_enable(usbd);
+	if (ret != 0) {
+		LOG_ERR("Failed to enable USB (%d)", ret);
+		return ret;
+	}
+
+	LOG_INF("USB enabled: HID mouse and CDC ACM console");
+
+	while (true) {
+		UDC_STATIC_BUF_DEFINE(report, MOUSE_REPORT_COUNT);
+
+		k_msgq_get(&mouse_msgq, &report, K_FOREVER);
+
+		if (!mouse_ready) {
+			continue;   /* no USB host: drop the report */
+		}
+
+		/* The boot protocol has no wheel byte. */
+		const uint8_t len = (hid_protocol == HID_PROTOCOL_BOOT)
+					    ? MOUSE_BOOT_REPORT_COUNT
+					    : MOUSE_REPORT_COUNT;
+
+		ret = hid_device_submit_report(hid_dev, len, report);
+		if (ret != 0) {
+			LOG_ERR("Failed to send the HID report (%d)", ret);
+		}
+	}
+
+	return 0;
+}

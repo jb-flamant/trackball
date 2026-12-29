@@ -1,0 +1,29 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Board overlay: RP2040-Zero trackball
+ */
+
+/* USB HID mouse */
+/ {
+	hid_dev_0: hid_dev_0 {
+		compatible = "zephyr,hid-device";
+		label = "HID0";
+		protocol-code = "mouse";         /* boot mouse, for BIOS and UEFI */
+		in-polling-period-us = <1000>;   /* 1 kHz */
+		in-report-size = <8>;
+	};
+};
+
+/* Debug console on USB CDC ACM */
+&zephyr_udc0 {
+	cdc_acm_uart0: cdc_acm_uart0 {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};
+
+/ {
+	chosen {
+		zephyr,console = &cdc_acm_uart0;
+	};
+};

@@ -1,2 +1,13 @@
 # OpenSCAD exports
 *.stl
+
+# Zephyr workspace, created by west in the repository root
+/.west/
+/bootloader/
+/modules/
+/tools/
+/zephyr/
+
+# Build output and Python environment
+/build/
+/.venv/
