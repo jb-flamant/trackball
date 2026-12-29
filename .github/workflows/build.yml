@@ -1,0 +1,48 @@
+name: firmware-build
+
+# Build the Zephyr firmware in software/ for the RP2040-Zero. The Zephyr version is
+# set in software/west.yml.
+
+on:
+  push:
+    paths:
+      - 'software/**'
+      - '.github/workflows/build.yml'
+  pull_request:
+    paths:
+      - 'software/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Install west and the Zephyr SDK, then download Zephyr and its modules.
+      - name: Setup Zephyr project
+        uses: zephyrproject-rtos/action-zephyr-setup@v1
+        with:
+          app-path: software
+          toolchains: arm-zephyr-eabi
+
+      - name: Build (rp2040_zero)
+        id: build
+        run: west build -p always -b rp2040_zero software
+
+      - name: Upload firmware artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trackball-rp2040_zero
+          path: |
+            build/zephyr/zephyr.uf2
+            build/zephyr/zephyr.elf
+          if-no-files-found: warn
