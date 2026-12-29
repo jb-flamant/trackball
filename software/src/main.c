@@ -10,6 +10,7 @@
  */
 
 #include "usb.h"
+#include "i2c_target.h"
 
 #include <zephyr/kernel.h>
 #include <zephyr/device.h>
@@ -76,12 +77,15 @@ static void input_cb(struct input_event *evt, void *user_data)
 	switch (evt->code) {
 	case INPUT_BTN_LEFT:
 		WRITE_BIT(mouse_buttons, 0, evt->value);
+		app_i2c_target_feed(0, 0, mouse_buttons);
 		break;
 	case INPUT_BTN_RIGHT:
 		WRITE_BIT(mouse_buttons, 1, evt->value);
+		app_i2c_target_feed(0, 0, mouse_buttons);
 		break;
 	case INPUT_BTN_MIDDLE:
 		WRITE_BIT(mouse_buttons, 2, evt->value);
+		app_i2c_target_feed(0, 0, mouse_buttons);
 		break;
 	case INPUT_KEY_SCROLLLOCK:
 		/* Toggle scroll mode on press. This key is not sent to the host. */
@@ -92,12 +96,15 @@ static void input_cb(struct input_event *evt, void *user_data)
 		}
 		return;
 	case INPUT_REL_X:
+		/* The I2C output always gets raw movement, even in scroll mode. */
+		app_i2c_target_feed(evt->value, 0, mouse_buttons);
 		/* Scroll mode ignores the X axis: there is no horizontal scroll. */
 		if (!scroll_mode) {
 			report[MOUSE_X_REPORT_IDX] = clamp_delta(evt->value);
 		}
 		break;
 	case INPUT_REL_Y:
+		app_i2c_target_feed(0, evt->value, mouse_buttons);
 		if (scroll_mode) {
 			/* Accumulate counts, then convert them to wheel steps. */
 			scroll_accum += evt->value;
@@ -202,6 +209,9 @@ int main(void)
 		LOG_WRN("PMW3610 sensor not ready: the pointer will not move "
 			"(check the SPI wiring and the MOSI series resistor)");
 	}
+
+	/* Optional output: a failure here must not stop the USB mouse. */
+	(void)app_i2c_target_init();
 
 	while (true) {
 		UDC_STATIC_BUF_DEFINE(report, MOUSE_REPORT_COUNT);
