@@ -4,8 +4,9 @@
  * USB HID mouse for the RP2040-Zero and the PMW3610 optical sensor.
  *
  * The PMW3610 driver publishes ball movement as input events (INPUT_REL_X and
- * INPUT_REL_Y). input_cb() converts them to HID reports, and main() sends the
- * reports to the USB host.
+ * INPUT_REL_Y), and gpio-keys publishes the buttons (INPUT_BTN_*). input_cb()
+ * merges both into HID reports, and main() sends the reports to the USB host.
+ * In scroll mode, vertical ball movement drives the wheel instead.
  */
 
 #include "usb.h"
@@ -45,6 +46,14 @@ static bool mouse_ready;
 static volatile uint8_t hid_protocol = HID_PROTOCOL_REPORT;
 #define MOUSE_BOOT_REPORT_COUNT 3
 
+/* Sensor counts per wheel step in scroll mode. */
+#define SCROLL_DIV 20
+
+/* State kept between events: pressed buttons (bit field) and scroll mode. */
+static uint8_t mouse_buttons;
+static bool scroll_mode;
+static int32_t scroll_accum;
+
 /* Limit a delta to the signed 8-bit range of the HID report. */
 static inline uint8_t clamp_delta(int32_t v)
 {
@@ -56,8 +65,8 @@ static inline uint8_t clamp_delta(int32_t v)
 	return (uint8_t)(int8_t)v;
 }
 
-/* Convert sensor events to a mouse report. The report is queued on the last
- * event of a batch (sync flag). */
+/* Merge sensor and button events into a mouse report. The report is queued on
+ * the last event of a batch (sync flag). */
 static void input_cb(struct input_event *evt, void *user_data)
 {
 	static uint8_t report[MOUSE_REPORT_COUNT];
@@ -65,15 +74,48 @@ static void input_cb(struct input_event *evt, void *user_data)
 	ARG_UNUSED(user_data);
 
 	switch (evt->code) {
+	case INPUT_BTN_LEFT:
+		WRITE_BIT(mouse_buttons, 0, evt->value);
+		break;
+	case INPUT_BTN_RIGHT:
+		WRITE_BIT(mouse_buttons, 1, evt->value);
+		break;
+	case INPUT_BTN_MIDDLE:
+		WRITE_BIT(mouse_buttons, 2, evt->value);
+		break;
+	case INPUT_KEY_SCROLLLOCK:
+		/* Toggle scroll mode on press. This key is not sent to the host. */
+		if (evt->value) {
+			scroll_mode = !scroll_mode;
+			scroll_accum = 0;
+			LOG_INF("Scroll mode: %s", scroll_mode ? "on" : "off");
+		}
+		return;
 	case INPUT_REL_X:
-		report[MOUSE_X_REPORT_IDX] = clamp_delta(evt->value);
+		/* Scroll mode ignores the X axis: there is no horizontal scroll. */
+		if (!scroll_mode) {
+			report[MOUSE_X_REPORT_IDX] = clamp_delta(evt->value);
+		}
 		break;
 	case INPUT_REL_Y:
-		report[MOUSE_Y_REPORT_IDX] = clamp_delta(evt->value);
+		if (scroll_mode) {
+			/* Accumulate counts, then convert them to wheel steps. */
+			scroll_accum += evt->value;
+			int32_t ticks = scroll_accum / SCROLL_DIV;
+
+			if (ticks != 0) {
+				scroll_accum -= ticks * SCROLL_DIV;
+				report[MOUSE_WHEEL_REPORT_IDX] = clamp_delta(-ticks);
+			}
+		} else {
+			report[MOUSE_Y_REPORT_IDX] = clamp_delta(evt->value);
+		}
 		break;
 	default:
 		return;
 	}
+
+	report[MOUSE_BTN_REPORT_IDX] = mouse_buttons;
 
 	if (!evt->sync) {
 		return;   /* incomplete batch: wait for the last event */

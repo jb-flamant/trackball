@@ -46,6 +46,34 @@
 	};
 };
 
+/*
+ * Mouse buttons, active low with internal pull-ups. An unconnected input reads as
+ * released, so every button is optional.
+ */
+/ {
+	buttons {
+		compatible = "gpio-keys";
+
+		btn_left: button_left {
+			gpios = <&gpio0 8 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			zephyr,code = <INPUT_BTN_LEFT>;
+		};
+		btn_right: button_right {
+			gpios = <&gpio0 9 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			zephyr,code = <INPUT_BTN_RIGHT>;
+		};
+		btn_middle: button_middle {
+			gpios = <&gpio0 10 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			zephyr,code = <INPUT_BTN_MIDDLE>;
+		};
+		/* Toggles scroll mode. Not sent to the host. */
+		btn_scroll: button_scroll {
+			gpios = <&gpio0 11 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+			zephyr,code = <INPUT_KEY_SCROLLLOCK>;
+		};
+	};
+};
+
 /* USB HID mouse */
 / {
 	hid_dev_0: hid_dev_0 {
